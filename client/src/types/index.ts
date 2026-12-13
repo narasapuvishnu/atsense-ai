@@ -228,3 +228,186 @@ export const EVIDENCE_STATUS_CONFIG: Record<EvidenceStatus, { label: string; col
   weak_match:     { label: 'Weak Match',     color: '#f97316', badgeClass: 'at-badge-warning' },
   not_found:      { label: 'Not Found',      color: '#ef4444', badgeClass: 'at-badge-danger' },
 };
+
+// --- AI-Tailored Resume ---
+
+export interface ResumeLink {
+  label: string;
+  url: string;
+}
+
+export interface ResumeContact {
+  name: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedin: string;
+  github: string;
+  portfolio: string;
+  links: ResumeLink[];
+}
+
+export interface ResumeBullet {
+  id: string;
+  text: string;
+  evidenceId: string;
+  evidenceIds?: string[];
+  keywordsUsed?: string[];
+}
+
+export interface ResumeExperienceItem {
+  id: string;
+  company: string;
+  title: string;
+  dates: string;
+  location: string;
+  isInternship: boolean;
+  bullets: ResumeBullet[];
+}
+
+export interface ResumeProjectItem {
+  id: string;
+  name: string;
+  url: string;
+  techStack: string;
+  dates: string;
+  bullets: ResumeBullet[];
+}
+
+export interface ResumeEducationItem {
+  id: string;
+  institution: string;
+  degree: string;
+  dates: string;
+  gpaOrPercentage: string;
+  details: string;
+}
+
+export interface ResumeAwardItem {
+  id: string;
+  text: string;
+  evidenceId: string;
+}
+
+export interface ResumeOtherSection {
+  id: string;
+  title: string;
+  items: string[];
+}
+
+export interface EvidenceEntry {
+  id: string;
+  section: string;
+  parentId?: string;
+  text: string;
+}
+
+export interface ExtractionStatus {
+  isComplete: boolean;
+  missingFields: string[];
+  warnings: string[];
+}
+
+export interface StructuredResume {
+  contact: ResumeContact;
+  summary: {
+    id: string;
+    text: string;
+    evidenceIds: string[];
+  };
+  skills: {
+    rawText: string;
+    categories: Array<{ label: string; items: string[] }>;
+    allSkills: string[];
+  };
+  experience: ResumeExperienceItem[];
+  projects: ResumeProjectItem[];
+  education: ResumeEducationItem[];
+  certifications: Array<{ id: string; text: string }>;
+  awards: ResumeAwardItem[];
+  otherSections: ResumeOtherSection[];
+  evidenceRegistry: Record<string, EvidenceEntry>;
+  extractionStatus: ExtractionStatus;
+}
+
+export interface ClassifiedKeyword {
+  keyword: string;
+  category: 'directly_supported' | 'semantically_supported' | 'unsupported' | 'ambiguous';
+  verified: boolean;
+  evidenceIds: string[];
+  reason: string;
+  similarity?: number;
+}
+
+export interface KeywordClassification {
+  directlySupported: ClassifiedKeyword[];
+  semanticallySupported: ClassifiedKeyword[];
+  unsupported: ClassifiedKeyword[];
+  ambiguous: ClassifiedKeyword[];
+  allowedKeywords: string[];
+  forbiddenKeywords: string[];
+}
+
+export interface RejectedEdit {
+  section: string;
+  itemId: string;
+  bulletId: string;
+  original: string;
+  attemptedOptimized: string;
+  reasons: string[];
+}
+
+export interface ValidationReport {
+  isValid: boolean;
+  immutableFieldsVerified: boolean;
+  revertedCount: number;
+  acceptedCount: number;
+  rejectedEdits: RejectedEdit[];
+  introducedSkillsDetected: string[];
+  unsupportedMetricsDetected: string[];
+  unsupportedClaimsDetected: string[];
+  warnings: string[];
+}
+
+export type DiffSegmentType = 'unchanged' | 'added_keyword' | 'added_text' | 'removed' | 'rewritten';
+
+export interface DiffSegment {
+  text: string;
+  type: DiffSegmentType;
+}
+
+export interface BulletComparison {
+  id: string;
+  section: 'summary' | 'experience' | 'projects' | 'achievements';
+  parentId?: string;
+  parentLabel: string;
+  original: string;
+  optimized: string;
+  evidenceIds: string[];
+  keywordsUsed: string[];
+  reason: string;
+  wasReverted: boolean;
+  revertReasons?: string[];
+  originalSegments: DiffSegment[];
+  optimizedSegments: DiffSegment[];
+}
+
+export interface TailoredResumeResult {
+  tailoredResumeId: string;
+  companyName: string;
+  structuredOriginal: StructuredResume;
+  structuredOptimized: StructuredResume;
+  keywordClassification: KeywordClassification;
+  validationReport: ValidationReport;
+  comparisons: BulletComparison[];
+  changes: Array<{ section: string; reason: string }>;
+}
+
+export interface ReanalyzeResult {
+  originalScore: number;
+  optimizedScore: number;
+  scoreDifference: number;
+  newlyMatchedSupportedKeywords: string[];
+  remainingSkillGaps: string[];
+  optimizedAnalysis: AnalysisResult;
+}

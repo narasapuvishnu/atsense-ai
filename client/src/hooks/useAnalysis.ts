@@ -9,6 +9,7 @@ import {
 
 interface UseAnalysisReturn {
   resumeState: ResumeUploadState;
+  resumeId: string | null;
   analysisStatus: AnalysisStatus;
   analysisResult: AnalysisResult | null;
   analysisError: string | null;
@@ -151,6 +152,7 @@ export const useAnalysis = (): UseAnalysisReturn => {
 
   return {
     resumeState,
+    resumeId: resumeState.status === 'success' ? resumeState.resume.documentId : resumeIdRef.current,
     analysisStatus,
     analysisResult,
     analysisError,

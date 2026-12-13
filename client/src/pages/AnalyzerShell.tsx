@@ -25,6 +25,7 @@ const AnalyzerShell = () => {
 
   const {
     resumeState,
+    resumeId,
     analysisStatus,
     analysisResult,
     analysisError,
@@ -231,7 +232,12 @@ const AnalyzerShell = () => {
             {/* ══════════════════ RESULTS DASHBOARD ══════════════════ */}
             {view === 'results' && frozenResult && (
               <motion.div key="results" variants={pageVariants} initial="enter" animate="center" exit="exit" transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}>
-                <ResultsDashboard result={frozenResult} onReset={handleReset} />
+                <ResultsDashboard
+                  result={frozenResult}
+                  resumeId={resumeId || ''}
+                  jobDescriptionText={jobDescText}
+                  onReset={handleReset}
+                />
               </motion.div>
             )}
 

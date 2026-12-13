@@ -8,13 +8,16 @@ import EvidenceAccordion from '../components/results/EvidenceAccordion';
 import KeywordAnalysis from '../components/results/KeywordAnalysis';
 import Recommendations from '../components/results/Recommendations';
 import RAGInsights from '../components/results/RAGInsights';
+import AITailoredResumeSection from '../components/tailor/AITailoredResumeSection';
 
 interface ResultsDashboardProps {
   result: AnalysisResult;
+  resumeId: string;
+  jobDescriptionText: string;
   onReset: () => void;
 }
 
-const ResultsDashboard = ({ result, onReset }: ResultsDashboardProps) => {
+const ResultsDashboard = ({ result, resumeId, jobDescriptionText, onReset }: ResultsDashboardProps) => {
   const topRef = useRef<HTMLDivElement>(null);
 
   const containerVariants = {
@@ -110,6 +113,13 @@ const ResultsDashboard = ({ result, onReset }: ResultsDashboardProps) => {
           <div className="at-card">
             <CategoryBreakdown result={result} />
           </div>
+
+          {/* RAG Insights */}
+          {result.ragInsights && (
+            <div className="at-card">
+              <RAGInsights result={result} />
+            </div>
+          )}
         </motion.div>
 
         {/* Right panel — Everything else */}
@@ -140,14 +150,16 @@ const ResultsDashboard = ({ result, onReset }: ResultsDashboardProps) => {
           <div className="at-card">
             <Recommendations result={result} />
           </div>
-
-          {/* RAG Insights */}
-          {result.ragInsights && (
-            <div className="at-card">
-              <RAGInsights result={result} />
-            </div>
-          )}
         </motion.div>
+      </motion.div>
+
+      {/* AI-Tailored Resume Section (immediately after How to Improve Your Resume) */}
+      <motion.div variants={sectionVariants} initial="hidden" animate="visible">
+        <AITailoredResumeSection
+          resumeId={resumeId}
+          jobDescriptionText={jobDescriptionText}
+          originalResult={result}
+        />
       </motion.div>
 
       {/* Bottom disclaimer */}

@@ -3,15 +3,39 @@ import {
   ResumeUploadResponse,
   StartAnalysisResponse,
   AnalysisStatusResponse,
+  StructuredResume,
+  TailoredResumeResult,
+  ValidationReport,
+  BulletComparison,
+  ReanalyzeResult,
 } from '../types';
 
 const BASE_URL = '/api';
 const POLL_INTERVAL_MS = 2500;
+const TAILOR_POLL_INTERVAL_MS = 1000;
 const MAX_POLL_ATTEMPTS = 80; // ~3.3 min
+
+function getSessionId(): string {
+  const key = 'atsense_session_id';
+  let id = sessionStorage.getItem(key);
+  if (!id) {
+    id = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    sessionStorage.setItem(key, id);
+  }
+  return id;
+}
 
 const client = axios.create({
   baseURL: BASE_URL,
   timeout: 30000,
+});
+
+client.interceptors.request.use(config => {
+  config.headers = config.headers || {};
+  config.headers['X-Session-Id'] = getSessionId();
+  return config;
 });
 
 // --- Error normalizer ---
@@ -163,4 +187,197 @@ export const runFullAnalysis = async (
 ): Promise<AnalysisStatusResponse> => {
   const startRes = await startAnalysis(resumeId, jobDescriptionText);
   return pollAnalysisResult(startRes.analysisId, onStatusUpdate);
+};
+
+// --- AI-Tailored Resume APIs ---
+
+export const generateTailoredResumeWithProgress = async (
+  params: {
+    resumeId: string;
+    jobDescriptionText: string;
+    companyName?: string;
+    customStructuredResume?: StructuredResume;
+  },
+  onProgress?: (stepIndex: number, stepLabel: string) => void
+): Promise<TailoredResumeResult> => {
+  try {
+    const startRes = await client.post<{
+      success: boolean;
+      jobId: string;
+      steps: string[];
+    }>('/resume/generate/start', params, { timeout: 30000 });
+
+    const { jobId } = startRes.data;
+    let attempts = 0;
+
+    return await new Promise((resolve, reject) => {
+      const poll = async () => {
+        attempts++;
+        if (attempts > 120) {
+          reject(new Error('Tailored resume generation timed out. Please try again.'));
+          return;
+        }
+
+        try {
+          const res = await client.get<{
+            success: boolean;
+            status: 'processing' | 'completed' | 'error';
+            currentStep: number;
+            stepLabel?: string;
+            result?: TailoredResumeResult;
+            error?: string;
+          }>(`/resume/generate/${jobId}`, { timeout: 30000 });
+
+          const data = res.data;
+          if (typeof data.currentStep === 'number' && data.stepLabel) {
+            onProgress?.(data.currentStep, data.stepLabel);
+          }
+
+          if (data.status === 'completed' && data.result) {
+            resolve(data.result);
+            return;
+          }
+          if (data.status === 'error') {
+            reject(new Error(data.error || 'Resume generation failed.'));
+            return;
+          }
+
+          setTimeout(poll, TAILOR_POLL_INTERVAL_MS);
+        } catch (err) {
+          reject(new Error(normalizeError(err)));
+        }
+      };
+
+      poll();
+    });
+  } catch (err) {
+    throw new Error(normalizeError(err));
+  }
+};
+
+export const validateTailoredResume = async (params: {
+  originalResume: StructuredResume;
+  candidateResume: StructuredResume;
+  allowedKeywords: string[];
+}): Promise<{ validatedResume: StructuredResume; validationReport: ValidationReport }> => {
+  try {
+    const res = await client.post('/resume/validate', params, { timeout: 30000 });
+    return {
+      validatedResume: res.data.validatedResume,
+      validationReport: res.data.validationReport,
+    };
+  } catch (err) {
+    throw new Error(normalizeError(err));
+  }
+};
+
+export const regenerateResumeSection = async (params: {
+  resumeId: string;
+  jobDescriptionText: string;
+  sectionType: 'summary' | 'experience' | 'projects' | 'achievements';
+  itemId?: string;
+  currentResume: StructuredResume;
+  originalResume: StructuredResume;
+  allowedKeywords?: string[];
+}): Promise<{
+  structuredOptimized: StructuredResume;
+  validationReport: ValidationReport;
+  comparisons: BulletComparison[];
+}> => {
+  try {
+    const res = await client.post('/resume/regenerate-section', params, { timeout: 60000 });
+    return {
+      structuredOptimized: res.data.structuredOptimized,
+      validationReport: res.data.validationReport,
+      comparisons: res.data.comparisons,
+    };
+  } catch (err) {
+    throw new Error(normalizeError(err));
+  }
+};
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+function buildFallbackFilename(resume: StructuredResume, companyName: string | undefined, ext: 'pdf' | 'docx'): string {
+  const clean = (s: string, fb: string) =>
+    (s || fb).trim().replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || fb;
+  return `${clean(resume.contact.name, 'Candidate')}_${clean(companyName || 'TargetCompany', 'TargetCompany')}_Resume.${ext}`;
+}
+
+export const downloadTailoredPdf = async (
+  resume: StructuredResume,
+  companyName?: string
+): Promise<string> => {
+  try {
+    const res = await client.post(
+      '/resume/download/pdf',
+      { resume, companyName },
+      { responseType: 'blob', timeout: 60000 }
+    );
+    const filename =
+      (res.headers['x-filename'] as string | undefined) ||
+      buildFallbackFilename(resume, companyName, 'pdf');
+    triggerBlobDownload(new Blob([res.data], { type: 'application/pdf' }), filename);
+    return filename;
+  } catch (err) {
+    throw new Error(normalizeError(err));
+  }
+};
+
+export const downloadTailoredDocx = async (
+  resume: StructuredResume,
+  companyName?: string
+): Promise<string> => {
+  try {
+    const res = await client.post(
+      '/resume/download/docx',
+      { resume, companyName },
+      { responseType: 'blob', timeout: 60000 }
+    );
+    const filename =
+      (res.headers['x-filename'] as string | undefined) ||
+      buildFallbackFilename(resume, companyName, 'docx');
+    triggerBlobDownload(
+      new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }),
+      filename
+    );
+    return filename;
+  } catch (err) {
+    throw new Error(normalizeError(err));
+  }
+};
+
+export const reanalyzeTailoredResume = async (params: {
+  tailoredResume: StructuredResume;
+  jobDescriptionText: string;
+  originalScore?: number;
+  originalMatchedSkills?: string[];
+  originalMatchedKeywords?: string[];
+}): Promise<ReanalyzeResult> => {
+  try {
+    const res = await client.post<ReanalyzeResult & { success: boolean }>('/resume/reanalyze', params, {
+      timeout: 90000,
+    });
+    return {
+      originalScore: res.data.originalScore,
+      optimizedScore: res.data.optimizedScore,
+      scoreDifference: res.data.scoreDifference,
+      newlyMatchedSupportedKeywords: res.data.newlyMatchedSupportedKeywords,
+      remainingSkillGaps: res.data.remainingSkillGaps,
+      optimizedAnalysis: res.data.optimizedAnalysis,
+    };
+  } catch (err) {
+    throw new Error(normalizeError(err));
+  }
 };

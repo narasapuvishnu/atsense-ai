@@ -6,6 +6,7 @@ export interface ParsedResume {
   text: string;
   pageCount?: number;
   fileType: 'pdf' | 'docx' | 'unknown';
+  extractedLinks?: string[];
 }
 
 export class ResumeParserService {
@@ -30,10 +31,13 @@ export class ResumeParserService {
         throw new Error('The PDF appears to be empty or contains only images. Please upload a text-based PDF.');
       }
 
+      const extractedLinks = this.extractPdfLinks(buffer, text);
+
       return {
         text,
         pageCount: data.numpages,
         fileType: 'pdf',
+        extractedLinks,
       };
     } catch (err: unknown) {
       if (err instanceof Error && err.message.includes('empty or contains')) {
@@ -52,9 +56,13 @@ export class ResumeParserService {
         throw new Error('The DOCX file appears to be empty. Please upload a valid resume document.');
       }
 
+      const htmlResult = await mammoth.convertToHtml({ buffer }).catch(() => ({ value: '' }));
+      const extractedLinks = this.extractLinksFromHtmlAndText(htmlResult.value, text);
+
       return {
         text,
         fileType: 'docx',
+        extractedLinks,
       };
     } catch (err: unknown) {
       if (err instanceof Error && err.message.includes('empty')) {
@@ -62,6 +70,48 @@ export class ResumeParserService {
       }
       throw new Error('Failed to parse DOCX. Please ensure the file is a valid Word document.');
     }
+  }
+
+  private extractPdfLinks(buffer: Buffer, text: string): string[] {
+    const links = new Set<string>();
+    try {
+      const latin1 = buffer.toString('latin1');
+      const uriRegex = /\/URI\s*\(([^)]+)\)/g;
+      let m: RegExpExecArray | null;
+      while ((m = uriRegex.exec(latin1)) !== null) {
+        const uri = m[1].replace(/\\([()\\])/g, '$1').trim();
+        if (/^(https?:\/\/|mailto:)/i.test(uri)) {
+          links.add(uri);
+        }
+      }
+    } catch {
+      // Ignore PDF annotation parsing issues
+    }
+    for (const url of this.extractUrlsFromText(text)) {
+      links.add(url);
+    }
+    return Array.from(links);
+  }
+
+  private extractLinksFromHtmlAndText(html: string, text: string): string[] {
+    const links = new Set<string>();
+    const hrefRegex = /href=["']([^"']+)["']/gi;
+    let m: RegExpExecArray | null;
+    while ((m = hrefRegex.exec(html)) !== null) {
+      const uri = m[1].trim();
+      if (/^(https?:\/\/|mailto:)/i.test(uri)) {
+        links.add(uri);
+      }
+    }
+    for (const url of this.extractUrlsFromText(text)) {
+      links.add(url);
+    }
+    return Array.from(links);
+  }
+
+  private extractUrlsFromText(text: string): string[] {
+    const matches = text.match(/(?:https?:\/\/|www\.)[^\s<>()]+/gi) || [];
+    return matches.map(u => u.replace(/[.,;]+$/, ''));
   }
 
   private cleanText(raw: string): string {

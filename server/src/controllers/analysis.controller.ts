@@ -7,6 +7,7 @@ import { GroqService } from '../services/groq.service';
 import { ATSScoringService } from '../services/atsScoring.service';
 import { QdrantService } from '../services/qdrant.service';
 import { ResumeParserService } from '../services/resumeParser.service';
+import { ResumeStoreService } from '../services/resumeStore.service';
 
 const jobAnalyzer = new JobAnalyzerService();
 const ragService = new RAGService();
@@ -14,9 +15,25 @@ const groqService = new GroqService();
 const atsScoringService = new ATSScoringService();
 const qdrantService = QdrantService.getInstance();
 const resumeParser = new ResumeParserService();
+const resumeStore = ResumeStoreService.getInstance();
 
 // In-memory store for analysis results (use Redis/DB in production)
-const analysisStore = new Map<string, { status: string; result?: unknown; error?: string; createdAt: Date }>();
+const analysisStore = new Map<string, {
+  status: string;
+  result?: unknown;
+  error?: string;
+  createdAt: Date;
+  sessionId?: string;
+  resumeId?: string;
+  jobDescriptionText?: string;
+}>();
+
+export const getStoredAnalysisContext = (analysisId: string, sessionId?: string) => {
+  const rec = analysisStore.get(analysisId);
+  if (!rec) return null;
+  if (rec.sessionId && rec.sessionId !== sessionId) return null;
+  return rec;
+};
 
 export const startAnalysis = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -33,6 +50,16 @@ export const startAnalysis = async (req: Request, res: Response, next: NextFunct
     }
 
     const { resumeId, jobDescriptionText } = validation.data;
+    const sessionHeader = req.headers['x-session-id'];
+    const sessionId = typeof sessionHeader === 'string' && sessionHeader.trim() ? sessionHeader.trim() : undefined;
+
+    if (!resumeStore.hasAccess(resumeId, sessionId)) {
+      res.status(403).json({
+        success: false,
+        error: 'Access denied for this resume document.',
+      });
+      return;
+    }
 
     // Verify document exists in Qdrant
     const chunkCount = await qdrantService.countDocumentChunks(resumeId);
@@ -45,7 +72,13 @@ export const startAnalysis = async (req: Request, res: Response, next: NextFunct
     }
 
     const analysisId = uuidv4();
-    analysisStore.set(analysisId, { status: 'processing', createdAt: new Date() });
+    analysisStore.set(analysisId, {
+      status: 'processing',
+      createdAt: new Date(),
+      sessionId,
+      resumeId,
+      jobDescriptionText,
+    });
 
     // Return immediately with analysisId, process async
     res.status(202).json({
@@ -78,9 +111,16 @@ export const getAnalysisResult = async (req: Request, res: Response, next: NextF
     }
 
     const record = analysisStore.get(analysisId);
+    const sessionHeader = req.headers['x-session-id'];
+    const sessionId = typeof sessionHeader === 'string' && sessionHeader.trim() ? sessionHeader.trim() : undefined;
 
     if (!record) {
       res.status(404).json({ success: false, error: 'Analysis not found. It may have expired.' });
+      return;
+    }
+
+    if (record.sessionId && record.sessionId !== sessionId) {
+      res.status(403).json({ success: false, error: 'Access denied for this analysis.' });
       return;
     }
 

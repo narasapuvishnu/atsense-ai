@@ -4,11 +4,13 @@ import { ResumeParserService } from '../services/resumeParser.service';
 import { DocumentChunkerService } from '../services/documentChunker.service';
 import { EmbeddingService } from '../services/embedding.service';
 import { QdrantService } from '../services/qdrant.service';
+import { ResumeStoreService } from '../services/resumeStore.service';
 
 const resumeParser = new ResumeParserService();
 const documentChunker = new DocumentChunkerService();
 const embeddingService = EmbeddingService.getInstance();
 const qdrantService = QdrantService.getInstance();
+const resumeStore = ResumeStoreService.getInstance();
 
 export const uploadResume = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -44,6 +46,18 @@ export const uploadResume = async (req: Request, res: Response, next: NextFuncti
 
     // Step 4: Store in Qdrant
     await qdrantService.upsertChunks(documentId, chunks, embeddings, originalname);
+
+    // Step 5: Store full text & extracted hyperlinks ephemerally with session isolation
+    const sessionIdHeader = req.headers['x-session-id'];
+    const sessionId = typeof sessionIdHeader === 'string' && sessionIdHeader.trim() ? sessionIdHeader.trim() : undefined;
+    resumeStore.save({
+      documentId,
+      rawText: parsed.text,
+      extractedLinks: parsed.extractedLinks || [],
+      filename: originalname,
+      fileType: parsed.fileType,
+      sessionId,
+    });
 
     res.status(200).json({
       success: true,
